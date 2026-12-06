@@ -138,8 +138,7 @@
   const auth = firebase.auth();
   const db = firebase.firestore();
   // После создания сервиса Render замени URL ниже на свой адрес вида https://cppk-admin-api.onrender.com
-  const API_BASE_URL = "https://YOUR-RENDER-SERVICE.onrender.com";
-
+  const API_BASE_URL = "https://cppk-admin.onrender.com";
   async function apiRequest(path, payload = {}) {
     if (!auth.currentUser) throw new Error("Необходимо войти в аккаунт.");
     const idToken = await auth.currentUser.getIdToken();
