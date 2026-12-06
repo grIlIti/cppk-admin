@@ -1,1 +1,464 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CPPK Control — Администрирование</title>
 
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f2f4f7; color: #20252b; font-family: Arial, sans-serif; }
+    header { min-height: 64px; background: #263746; color: white; display: flex; align-items: center; justify-content: space-between; padding: 10px 25px; gap: 12px; }
+    header h2 { font-size: 19px; margin: 0; }
+    main { max-width: 950px; margin: 35px auto; padding: 0 18px; }
+    .card { background: white; padding: 24px; border-radius: 9px; margin-bottom: 20px; box-shadow: 0 2px 8px #0000000c; }
+    h1 { font-size: 25px; margin-top: 0; }
+    h3 { margin-top: 0; }
+    input, textarea { width: 100%; padding: 12px; border: 1px solid #ccd2d8; border-radius: 5px; font-size: 15px; margin: 8px 0 17px; font-family: inherit; }
+    textarea { min-height: 110px; resize: vertical; }
+    label { font-size: 14px; font-weight: bold; }
+    button { border: 0; border-radius: 5px; padding: 12px 18px; background: #2869a6; color: white; font-size: 14px; cursor: pointer; }
+    button:hover { opacity: .9; }
+    button:disabled { opacity: .5; cursor: default; }
+    .secondary { background: #536575; }
+    .danger { background: #b83b3b; }
+    .hidden { display: none !important; }
+    .update, .user-item { border: 1px solid #e1e5e9; padding: 16px; border-radius: 6px; margin-top: 12px; }
+    .update p { white-space: pre-wrap; }
+    .muted { color: #737d86; font-size: 13px; overflow-wrap: anywhere; }
+    .error { color: #bd3030; }
+    .success { color: #25834a; }
+    #publishMessage, #pushMessage, #loginMessage, #usersMessage { margin-top: 12px; font-size: 14px; }
+    .send-button { background: #1976d2; }
+    .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .toolbar input { flex: 1; min-width: 210px; margin: 8px 0; }
+    .user-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .user-grid label { display: block; }
+    .user-grid input { margin-bottom: 10px; }
+    .check-row { display: flex; align-items: center; gap: 9px; margin: 8px 0 14px; }
+    .check-row input { width: auto; margin: 0; }
+    .user-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+    .user-head strong { overflow-wrap: anywhere; }
+    .status { display: inline-block; padding: 4px 8px; border-radius: 12px; background: #edf2f6; font-size: 12px; }
+    @media (max-width: 600px) {
+      main { margin: 18px auto; }
+      .card { padding: 18px; }
+      .user-grid { grid-template-columns: 1fr; }
+      header { padding: 10px 16px; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h2>CPPK Control</h2>
+  <button id="logoutBtn" class="secondary hidden">Выйти</button>
+</header>
+
+<main>
+  <section id="loginSection" class="card">
+    <h1>Вход в панель</h1>
+    <label for="email">Электронная почта</label>
+    <input id="email" type="email" placeholder="admin@example.com" autocomplete="username">
+    <label for="password">Пароль</label>
+    <input id="password" type="password" placeholder="Пароль" autocomplete="current-password">
+    <button id="loginBtn">Войти</button>
+    <div id="loginMessage"></div>
+  </section>
+
+  <section id="deniedSection" class="card hidden">
+    <h1>Доступ запрещён</h1>
+    <p>Этот аккаунт не является администратором CPPK Control.</p>
+    <button id="deniedLogoutBtn" class="secondary">Выйти</button>
+  </section>
+
+  <section id="adminSection" class="hidden">
+    <div class="card">
+      <h1>Панель управления</h1>
+      <p class="muted">Управление приложением CPPK Control</p>
+    </div>
+
+    <div class="card">
+      <h3>Пользователи</h3>
+      <p class="muted">Изменения профиля выполняются на сервере. Поиск работает по загруженному списку аккаунтов (до 200 профилей за один запрос).</p>
+      <div class="toolbar">
+        <input id="userSearch" placeholder="Поиск по логину или UID">
+        <button id="reloadUsersBtn" class="secondary">Обновить список</button>
+      </div>
+      <div id="usersMessage" class="muted">Нажми «Обновить список».</div>
+      <div id="usersList"></div>
+    </div>
+
+    <div class="card">
+      <h3>Пуш-уведомления</h3>
+      <p class="muted">Отправка настоящего push-уведомления всем подписчикам темы cppk_all.</p>
+      <label for="pushTitle">Заголовок уведомления</label>
+      <input id="pushTitle" maxlength="80" placeholder="Например, Важное объявление">
+      <label for="pushBody">Текст уведомления</label>
+      <textarea id="pushBody" maxlength="300" placeholder="Введите текст уведомления..."></textarea>
+      <button id="sendPushBtn" class="send-button">Отправить всем</button>
+      <div id="pushMessage"></div>
+    </div>
+
+    <div class="card">
+      <h3>Новое обновление</h3>
+      <label for="version">Версия приложения</label>
+      <input id="version" placeholder="Например, 1.0.1">
+      <label for="title">Название обновления</label>
+      <input id="title" placeholder="Например, Новая версия приложения">
+      <label for="description">Описание обновления</label>
+      <textarea id="description" placeholder="Что нового появилось в приложении?"></textarea>
+      <button id="publishBtn">Опубликовать обновление</button>
+      <div id="publishMessage"></div>
+    </div>
+
+    <div class="card">
+      <h3>Опубликованные обновления</h3>
+      <div id="updatesList">Загрузка...</div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const firebaseConfig = {
+    apiKey: "AIzaSyBCNQ97xevv0TKIpURHIsq9m2S1f7h0_qY",
+    authDomain: "cppk-control.firebaseapp.com",
+    projectId: "cppk-control",
+    storageBucket: "cppk-control.firebasestorage.app",
+    messagingSenderId: "990691423957",
+    appId: "1:990691423957:web:0477a53fba49fb2315d45c"
+  };
+
+  const ADMIN_UID = "esebZwtTv4T1ykFpDACYU2ut13d2";
+  firebase.initializeApp(firebaseConfig);
+
+  const auth = firebase.auth();
+  const db = firebase.firestore();
+  // После создания сервиса Render замени URL ниже на свой адрес вида https://cppk-admin-api.onrender.com
+  const API_BASE_URL = "https://YOUR-RENDER-SERVICE.onrender.com";
+
+  async function apiRequest(path, payload = {}) {
+    if (!auth.currentUser) throw new Error("Необходимо войти в аккаунт.");
+    const idToken = await auth.currentUser.getIdToken();
+    const response = await fetch(API_BASE_URL + path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + idToken
+      },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Ошибка сервера (" + response.status + ").");
+    return result;
+  }
+
+  const loginSection = document.getElementById("loginSection");
+  const deniedSection = document.getElementById("deniedSection");
+  const adminSection = document.getElementById("adminSection");
+  const logoutBtn = document.getElementById("logoutBtn");
+
+  auth.onAuthStateChanged(user => {
+    const isAdmin = !!user && user.uid === ADMIN_UID;
+    loginSection.classList.toggle("hidden", !!user);
+    deniedSection.classList.toggle("hidden", !user || isAdmin);
+    adminSection.classList.toggle("hidden", !isAdmin);
+    logoutBtn.classList.toggle("hidden", !user);
+
+    if (isAdmin) {
+      loadUpdates();
+      loadUsers();
+    }
+  });
+
+  document.getElementById("loginBtn").onclick = async () => {
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const message = document.getElementById("loginMessage");
+    message.textContent = "Выполняется вход...";
+    message.className = "";
+    try {
+      await auth.signInWithEmailAndPassword(email, password);
+      message.textContent = "";
+    } catch (error) {
+      message.textContent = "Ошибка входа: " + error.message;
+      message.className = "error";
+    }
+  };
+
+  logoutBtn.onclick = () => auth.signOut();
+  document.getElementById("deniedLogoutBtn").onclick = () => auth.signOut();
+
+  // ПОЛЬЗОВАТЕЛИ
+  document.getElementById("reloadUsersBtn").onclick = loadUsers;
+  document.getElementById("userSearch").addEventListener("input", renderUsers);
+
+  let cachedUsers = [];
+
+  async function loadUsers() {
+    const message = document.getElementById("usersMessage");
+    const list = document.getElementById("usersList");
+    message.textContent = "Загрузка пользователей...";
+    message.className = "muted";
+    list.replaceChildren();
+
+    try {
+      const result = await apiRequest("/api/users/list");
+      cachedUsers = Array.isArray(result.users) ? result.users : [];
+      renderUsers();
+      message.textContent = "Загружено профилей: " + cachedUsers.length +
+        (cachedUsers.length === 200 ? " (показаны первые 200)" : "");
+      message.className = "success";
+    } catch (error) {
+      message.textContent = "Не удалось загрузить пользователей: " + error.message;
+      message.className = "error";
+    }
+  }
+
+  function renderUsers() {
+    const list = document.getElementById("usersList");
+    const query = document.getElementById("userSearch").value.trim().toLowerCase();
+    list.replaceChildren();
+
+    const filtered = cachedUsers.filter(user =>
+      String(user.username || "").toLowerCase().includes(query) ||
+      String(user.uid || "").toLowerCase().includes(query)
+    );
+
+    if (!filtered.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = cachedUsers.length ? "Ничего не найдено." : "Пользователи не загружены.";
+      list.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach(user => {
+      const item = document.createElement("div");
+      item.className = "user-item";
+
+      const head = document.createElement("div");
+      head.className = "user-head";
+      const name = document.createElement("strong");
+      name.textContent = user.username || "(без логина)";
+      const rank = document.createElement("span");
+      rank.className = "status";
+      rank.textContent = user.isDirector ? "Директор" : getRank(Number(user.xp) || 0);
+      head.append(name, rank);
+
+      const uid = document.createElement("div");
+      uid.className = "muted";
+      uid.textContent = "UID: " + user.uid;
+
+      const grid = document.createElement("div");
+      grid.className = "user-grid";
+
+      const usernameWrap = makeField("Логин", "text", user.username || "");
+      usernameWrap.input.maxLength = 20;
+      usernameWrap.input.pattern = "[A-Za-z0-9_]{3,20}";
+      const xpWrap = makeField("XP", "number", user.xp ?? 0);
+      xpWrap.input.min = "0";
+      xpWrap.input.step = "1";
+      const balanceWrap = makeField("Баланс (₽)", "number", user.balance ?? 0);
+      balanceWrap.input.min = "0";
+      balanceWrap.input.step = "1";
+
+      grid.append(usernameWrap.wrapper, xpWrap.wrapper, balanceWrap.wrapper);
+
+      const directorLabel = document.createElement("label");
+      directorLabel.className = "check-row";
+      const director = document.createElement("input");
+      director.type = "checkbox";
+      director.checked = user.isDirector === true;
+      const directorText = document.createElement("span");
+      directorText.textContent = "Директор";
+      directorLabel.append(director, directorText);
+
+      const save = document.createElement("button");
+      save.textContent = "Сохранить профиль";
+      save.onclick = async () => {
+        if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+          alert("Нет прав администратора.");
+          return;
+        }
+
+        const username = usernameWrap.input.value.trim();
+        const xp = Number(xpWrap.input.value);
+        const balance = Number(balanceWrap.input.value);
+
+        if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+          alert("Логин должен содержать 3–20 символов: латинские буквы, цифры или _.");
+          return;
+        }
+        if (!Number.isSafeInteger(xp) || xp < 0 ||
+            !Number.isSafeInteger(balance) || balance < 0) {
+          alert("XP и баланс должны быть целыми неотрицательными числами.");
+          return;
+        }
+
+        save.disabled = true;
+        save.textContent = "Сохранение...";
+        try {
+          const result = await apiRequest("/api/users/update", {
+            uid: user.uid,
+            username,
+            xp,
+            balance,
+            isDirector: director.checked
+          });
+          Object.assign(user, result.user);
+          renderUsers();
+          const msg = document.getElementById("usersMessage");
+          msg.textContent = "Профиль " + username + " сохранён.";
+          msg.className = "success";
+        } catch (error) {
+          alert("Не удалось сохранить профиль: " + error.message);
+          save.disabled = false;
+          save.textContent = "Сохранить профиль";
+        }
+      };
+
+      item.append(head, uid, grid, directorLabel, save);
+      list.appendChild(item);
+    });
+  }
+
+  function makeField(labelText, type, value) {
+    const wrapper = document.createElement("div");
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    const input = document.createElement("input");
+    input.type = type;
+    input.value = value;
+    wrapper.append(label, input);
+    return { wrapper, input };
+  }
+
+  function getRank(xp) {
+    if (xp >= 9500) return "Дежурный по поезду";
+    if (xp >= 4500) return "Кассир-контролёр";
+    if (xp >= 1500) return "Контролёр";
+    if (xp >= 200) return "Младший контролёр";
+    return "Стажёр";
+  }
+
+  // НАСТОЯЩИЕ PUSH-УВЕДОМЛЕНИЯ ЧЕРЕЗ CLOUD FUNCTION
+  document.getElementById("sendPushBtn").onclick = async () => {
+    const title = document.getElementById("pushTitle").value.trim();
+    const body = document.getElementById("pushBody").value.trim();
+    const message = document.getElementById("pushMessage");
+    const button = document.getElementById("sendPushBtn");
+
+    if (!title || !body) {
+      message.textContent = "Заполни оба поля.";
+      message.className = "error";
+      return;
+    }
+    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+      message.textContent = "Недостаточно прав.";
+      message.className = "error";
+      return;
+    }
+    if (!confirm("Отправить push-уведомление всем подписчикам cppk_all?")) return;
+
+    button.disabled = true;
+    message.textContent = "Отправка...";
+    message.className = "";
+    try {
+      const result = await apiRequest("/api/notifications/send", { title, body });
+      message.textContent = result.pushSent
+        ? "Уведомление сохранено и push отправлен."
+        : "Уведомление сохранено, но push не удалось отправить.";
+      message.className = "success";
+      document.getElementById("pushTitle").value = "";
+      document.getElementById("pushBody").value = "";
+    } catch (error) {
+      message.textContent = "Ошибка отправки: " + error.message;
+      message.className = "error";
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  // ПУБЛИКАЦИЯ ОБНОВЛЕНИЙ
+  document.getElementById("publishBtn").onclick = async () => {
+    const version = document.getElementById("version").value.trim();
+    const title = document.getElementById("title").value.trim();
+    const description = document.getElementById("description").value.trim();
+    const message = document.getElementById("publishMessage");
+    const button = document.getElementById("publishBtn");
+
+    if (!version || !title || !description) {
+      message.textContent = "Заполни все поля.";
+      message.className = "error";
+      return;
+    }
+    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+      message.textContent = "Недостаточно прав.";
+      message.className = "error";
+      return;
+    }
+
+    button.disabled = true;
+    message.textContent = "Публикация...";
+    message.className = "";
+    try {
+      await db.collection("updates").add({
+        version, title, description,
+        status: "published",
+        publishedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        createdBy: auth.currentUser.uid
+      });
+      message.textContent = "Обновление опубликовано!";
+      message.className = "success";
+      document.getElementById("version").value = "";
+      document.getElementById("title").value = "";
+      document.getElementById("description").value = "";
+      loadUpdates();
+    } catch (error) {
+      message.textContent = "Ошибка публикации: " + error.message;
+      message.className = "error";
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  async function loadUpdates() {
+    const list = document.getElementById("updatesList");
+    list.textContent = "Загрузка...";
+    try {
+      const snapshot = await db.collection("updates")
+        .where("status", "==", "published")
+        .orderBy("publishedAt", "desc")
+        .get();
+      list.replaceChildren();
+      if (snapshot.empty) {
+        list.textContent = "Пока нет опубликованных обновлений.";
+        return;
+      }
+      snapshot.forEach(doc => {
+        const data = doc.data();
+        const item = document.createElement("div");
+        item.className = "update";
+        const heading = document.createElement("strong");
+        heading.textContent = data.title + " — версия " + data.version;
+        const description = document.createElement("p");
+        description.textContent = data.description;
+        const date = document.createElement("div");
+        date.className = "muted";
+        date.textContent = data.publishedAt
+          ? data.publishedAt.toDate().toLocaleString("ru-RU")
+          : "Дата публикации не определена";
+        item.append(heading, description, date);
+        list.appendChild(item);
+      });
+    } catch (error) {
+      list.textContent = "Не удалось загрузить обновления: " + error.message;
+    }
+  }
+</script>
+</body>
+</html>
