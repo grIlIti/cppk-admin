@@ -625,10 +625,20 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
 
 app.post("/api/shifts/progress", requireUser, async (req, res) => {
   const shiftId = String(req.body?.shiftId || "");
+  const segmentNumber = req.body?.segmentNumber;
 
   if (!/^[A-Za-z0-9]{10,40}$/.test(shiftId)) {
     return res.status(400).json({
       error: "Некорректный номер смены."
+    });
+  }
+
+  if (
+    !Number.isSafeInteger(segmentNumber) ||
+    segmentNumber < 1
+  ) {
+    return res.status(400).json({
+      error: "Некорректный номер перегона."
     });
   }
 
@@ -652,28 +662,52 @@ app.post("/api/shifts/progress", requireUser, async (req, res) => {
         throw new Error("Смена уже не активна.");
       }
 
+      const segments = shift.segments;
+      const currentSegment = shift.currentSegment;
+      const completedSegments = shift.completedSegments;
+
+      if (
+        !Number.isSafeInteger(segments) ||
+        !Number.isSafeInteger(currentSegment) ||
+        !Number.isSafeInteger(completedSegments) ||
+        segments < 1 ||
+        currentSegment < 1 ||
+        currentSegment > segments ||
+        completedSegments < 0 ||
+        completedSegments > segments
+      ) {
+        throw new Error("Некорректный прогресс смены.");
+      }
+
+      // Все перегоны уже завершены.
       if (shift.allSegmentsCompleted === true) {
         return {
-          currentSegment: shift.segments,
+          currentSegment: segments,
+          completedSegments: segments,
           allSegmentsCompleted: true,
           alreadyCompleted: true
         };
       }
 
-      const segments = shift.segments;
-      const currentSegment = shift.currentSegment;
-
-      if (
-        !Number.isSafeInteger(segments) ||
-        !Number.isSafeInteger(currentSegment) ||
-        segments < 1 ||
-        currentSegment < 1 ||
-        currentSegment > segments
-      ) {
-        throw new Error("Некорректный прогресс смены.");
+      // Повторный запрос за уже завершённый перегон.
+      if (segmentNumber <= completedSegments) {
+        return {
+          currentSegment,
+          completedSegments,
+          allSegmentsCompleted: false,
+          alreadyCompleted: true
+        };
       }
 
-      const segmentStartedAt = shift.segmentStartedAt?.toMillis();
+      // Нельзя перескакивать через перегоны.
+      if (segmentNumber !== currentSegment) {
+        throw new Error(
+          "Номер перегона не совпадает с прогрессом смены."
+        );
+      }
+
+      const segmentStartedAt =
+        shift.segmentStartedAt?.toMillis();
 
       if (!segmentStartedAt) {
         throw new Error("Не удалось определить начало перегона.");
@@ -681,31 +715,32 @@ app.post("/api/shifts/progress", requireUser, async (req, res) => {
 
       const elapsed = Date.now() - segmentStartedAt;
 
-      // Минимальное время одного перегона — 210 секунд
       const MIN_SEGMENT_DURATION_MS = 210000;
 
       if (elapsed < MIN_SEGMENT_DURATION_MS) {
         throw new Error("Перегон ещё не завершён.");
       }
 
-      // Последний перегон завершён
+      const now = Timestamp.now();
+
+      // Завершён последний перегон.
       if (currentSegment >= segments) {
         transaction.update(shiftRef, {
           completedSegments: segments,
           allSegmentsCompleted: true,
-          lastProgressAt: Timestamp.now()
+          lastProgressAt: now
         });
 
         return {
           currentSegment: segments,
+          completedSegments: segments,
           allSegmentsCompleted: true,
           alreadyCompleted: false
         };
       }
 
-      // Переходим к следующему перегону
+      // Начинаем следующий перегон.
       const nextSegment = currentSegment + 1;
-      const now = Timestamp.now();
 
       transaction.update(shiftRef, {
         completedSegments: currentSegment,
@@ -716,6 +751,7 @@ app.post("/api/shifts/progress", requireUser, async (req, res) => {
 
       return {
         currentSegment: nextSegment,
+        completedSegments: currentSegment,
         allSegmentsCompleted: false,
         alreadyCompleted: false
       };
