@@ -923,7 +923,7 @@ app.post("/api/prefixes/state", requireUser, async (req, res) => {
       success: true,
       balance: Number.isSafeInteger(user.balance) ? user.balance : 0,
       prefixes: owned,
-      selectedPrefix: user.selectedPrefix || null,
+      activePrefix: user.activePrefix || null,
       bonuses: getPrefixBonuses(user),
       regularShop: Object.values(PREFIXES)
         .filter(prefix => prefix.shop === "regular"),
@@ -1000,8 +1000,8 @@ app.post("/api/prefixes/buy", requireUser, async (req, res) => {
         prefixes: FieldValue.arrayUnion(prefixId)
       };
 
-      if (!user.selectedPrefix) {
-        updates.selectedPrefix = prefixId;
+      if (!user.activePrefix) {
+        updates.activePrefix = prefixId;
       }
 
       transaction.update(userRef, updates);
@@ -1061,13 +1061,13 @@ app.post("/api/prefixes/select", requireUser, async (req, res) => {
       }
 
       transaction.update(userRef, {
-        selectedPrefix: prefixId
+        activePrefix: prefixId
       });
     });
 
     return res.json({
       success: true,
-      selectedPrefix: prefixId
+      activePrefix: prefixId
     });
 
   } catch (error) {
@@ -1118,8 +1118,8 @@ app.post("/api/admin/prefixes/grant", requireAdmin, async (req, res) => {
         prefixes: FieldValue.arrayUnion(prefixId)
       };
 
-      if (!user.selectedPrefix) {
-        updates.selectedPrefix = prefixId;
+      if (!user.activePrefix) {
+        updates.activePrefix = prefixId;
       }
 
       transaction.update(userRef, updates);
