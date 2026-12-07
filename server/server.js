@@ -895,6 +895,253 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
   }
 });
 
+
+// --------------------------------------------------
+// USER: PREFIX STATE AND SHOPS
+// --------------------------------------------------
+
+app.post("/api/prefixes/state", requireUser, async (req, res) => {
+  try {
+    const userSnap = await db.collection("users")
+      .doc(req.userUid)
+      .get();
+
+    if (!userSnap.exists) {
+      return res.status(404).json({
+        error: "Профиль пользователя не найден."
+      });
+    }
+
+    const user = userSnap.data();
+    const owned = Array.isArray(user.prefixes)
+      ? user.prefixes
+      : [];
+
+    const dailyIds = getDailyPrefixIds();
+
+    return res.json({
+      success: true,
+      balance: Number.isSafeInteger(user.balance) ? user.balance : 0,
+      prefixes: owned,
+      selectedPrefix: user.selectedPrefix || null,
+      bonuses: getPrefixBonuses(user),
+      regularShop: Object.values(PREFIXES)
+        .filter(prefix => prefix.shop === "regular"),
+      dailyShop: dailyIds.map(id => PREFIXES[id])
+    });
+
+  } catch (error) {
+    console.error("prefix state failed:", error);
+
+    return res.status(500).json({
+      error: "Не удалось загрузить префиксы."
+    });
+  }
+});
+
+// --------------------------------------------------
+// USER: BUY PREFIX
+// --------------------------------------------------
+
+app.post("/api/prefixes/buy", requireUser, async (req, res) => {
+  const prefixId = String(req.body?.prefixId || "");
+  const shop = String(req.body?.shop || "");
+
+  const prefix = PREFIXES[prefixId];
+
+  if (
+    !prefix ||
+    !["regular", "daily"].includes(shop) ||
+    prefix.shop !== shop
+  ) {
+    return res.status(400).json({
+      error: "Этот префикс нельзя купить в данном магазине."
+    });
+  }
+
+  if (
+    shop === "daily" &&
+    !getDailyPrefixIds().includes(prefixId)
+  ) {
+    return res.status(400).json({
+      error: "Этот префикс уже отсутствует в сегодняшнем магазине."
+    });
+  }
+
+  try {
+    const userRef = db.collection("users").doc(req.userUid);
+
+    const result = await db.runTransaction(async transaction => {
+      const userSnap = await transaction.get(userRef);
+
+      if (!userSnap.exists) {
+        throw new Error("Профиль пользователя не найден.");
+      }
+
+      const user = userSnap.data();
+      const owned = Array.isArray(user.prefixes)
+        ? user.prefixes
+        : [];
+
+      if (owned.includes(prefixId)) {
+        throw new Error("Этот префикс уже есть у вас.");
+      }
+
+      const balance = Number.isSafeInteger(user.balance)
+        ? user.balance
+        : 0;
+
+      if (balance < prefix.price) {
+        throw new Error("Недостаточно монет.");
+      }
+
+      const updates = {
+        balance: balance - prefix.price,
+        prefixes: FieldValue.arrayUnion(prefixId)
+      };
+
+      if (!user.selectedPrefix) {
+        updates.selectedPrefix = prefixId;
+      }
+
+      transaction.update(userRef, updates);
+
+      return {
+        balance: balance - prefix.price,
+        prefixId,
+        name: prefix.name
+      };
+    });
+
+    return res.json({
+      success: true,
+      ...result
+    });
+
+  } catch (error) {
+    console.error("prefix purchase failed:", error);
+
+    return res.status(400).json({
+      error: error.message || "Не удалось купить префикс."
+    });
+  }
+});
+
+// --------------------------------------------------
+// USER: SELECT DISPLAYED PREFIX
+// --------------------------------------------------
+
+app.post("/api/prefixes/select", requireUser, async (req, res) => {
+  const prefixId = req.body?.prefixId == null
+    ? null
+    : String(req.body.prefixId);
+
+  if (prefixId !== null && !PREFIXES[prefixId]) {
+    return res.status(400).json({
+      error: "Неизвестный префикс."
+    });
+  }
+
+  try {
+    const userRef = db.collection("users").doc(req.userUid);
+
+    await db.runTransaction(async transaction => {
+      const userSnap = await transaction.get(userRef);
+
+      if (!userSnap.exists) {
+        throw new Error("Профиль пользователя не найден.");
+      }
+
+      const owned = Array.isArray(userSnap.data().prefixes)
+        ? userSnap.data().prefixes
+        : [];
+
+      if (prefixId !== null && !owned.includes(prefixId)) {
+        throw new Error("У вас нет этого префикса.");
+      }
+
+      transaction.update(userRef, {
+        selectedPrefix: prefixId
+      });
+    });
+
+    return res.json({
+      success: true,
+      selectedPrefix: prefixId
+    });
+
+  } catch (error) {
+    return res.status(400).json({
+      error: error.message || "Не удалось выбрать префикс."
+    });
+  }
+});
+
+// --------------------------------------------------
+// ADMIN: GRANT ANY PREFIX
+// --------------------------------------------------
+
+app.post("/api/admin/prefixes/grant", requireAdmin, async (req, res) => {
+  const uid = String(req.body?.uid || "").trim();
+  const prefixId = String(req.body?.prefixId || "");
+
+  if (!uid || uid.length > 128) {
+    return res.status(400).json({
+      error: "Некорректный UID."
+    });
+  }
+
+  if (!PREFIXES[prefixId]) {
+    return res.status(400).json({
+      error: "Неизвестный префикс."
+    });
+  }
+
+  try {
+    const userRef = db.collection("users").doc(uid);
+
+    await db.runTransaction(async transaction => {
+      const userSnap = await transaction.get(userRef);
+
+      if (!userSnap.exists) {
+        throw new Error("Пользователь не найден.");
+      }
+
+      const user = userSnap.data();
+      const owned = Array.isArray(user.prefixes)
+        ? user.prefixes
+        : [];
+
+      if (owned.includes(prefixId)) return;
+
+      const updates = {
+        prefixes: FieldValue.arrayUnion(prefixId)
+      };
+
+      if (!user.selectedPrefix) {
+        updates.selectedPrefix = prefixId;
+      }
+
+      transaction.update(userRef, updates);
+    });
+
+    return res.json({
+      success: true,
+      uid,
+      prefixId,
+      name: PREFIXES[prefixId].name
+    });
+
+  } catch (error) {
+    console.error("prefix grant failed:", error);
+
+    return res.status(400).json({
+      error: error.message || "Не удалось выдать префикс."
+    });
+  }
+});
+
+
 // --------------------------------------------------
 // USER: SHIFT PROGRESS
 // --------------------------------------------------
@@ -1133,8 +1380,15 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         baseMoney += 1000 + Math.floor(Math.random() * 1501);
       }
 
-      const earnedXp = Math.round(baseXp * multiplier);
-      const earnedMoney = Math.round(baseMoney * multiplier);
+      const bonuses = getPrefixBonuses(userSnap.data() || {});
+
+      const earnedXp = Math.round(
+         baseXp * multiplier * (1 + bonuses.xp / 100)
+      );
+
+      const earnedMoney = Math.round(
+        baseMoney * multiplier * (1 + bonuses.money / 100)
+      );
 
       transaction.update(userRef, {
         xp: FieldValue.increment(earnedXp),
@@ -1231,7 +1485,11 @@ app.post("/api/rewards/tickets", requireUser, async (req, res) => {
       // Полная сумма штрафа делится на два.
       const fineBonus = Math.floor(fineAmount / 2);
 
-      const totalMoney = checkReward + fineBonus;
+      const bonuses = getPrefixBonuses(userSnap.data() || {});
+
+      const totalMoney = Math.round(
+        (checkReward + fineBonus) * (1 + bonuses.money / 100)
+      );
 
       transaction.update(userRef, {
         balance: FieldValue.increment(totalMoney)
