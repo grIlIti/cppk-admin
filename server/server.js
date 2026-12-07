@@ -536,7 +536,6 @@ app.post("/api/notifications/send", requireAdmin, async (req, res) => {
 app.post("/api/shifts/start", requireUser, async (req, res) => {
   try {
     const trainNumber = String(req.body?.trainNumber || "");
-
     const route = PRESET_ROUTES[trainNumber];
 
     if (!route) {
@@ -546,7 +545,6 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
     }
 
     const userRef = db.collection("users").doc(req.userUid);
-
     const userSnap = await userRef.get();
 
     if (!userSnap.exists) {
@@ -557,8 +555,7 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
 
     const user = userSnap.data();
 
-    const xp =
-      Number.isSafeInteger(user.xp) ? user.xp : 0;
+    const xp = Number.isSafeInteger(user.xp) ? user.xp : 0;
 
     const rank = getRankLevel(
       xp,
@@ -573,22 +570,44 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
 
     const segments = route.stations.length - 1;
 
+    if (!Number.isSafeInteger(segments) || segments < 1) {
+      return res.status(400).json({
+        error: "Некорректная длина маршрута."
+      });
+    }
+
     const shiftRef = db.collection("shifts").doc();
+    const now = Timestamp.now();
 
     await shiftRef.set({
       uid: req.userUid,
       trainNumber,
+
       segments,
       multiplier: route.multiplier,
+
+      // Первый перегон уже начат
+      currentSegment: 1,
+
+      // Все перегоны, завершённые полностью
+      completedSegments: 0,
+
+      // Время начала текущего перегона
+      segmentStartedAt: now,
+
+      // Последний перегон ещё не завершён
+      allSegmentsCompleted: false,
+
       status: "active",
-      startedAt: Timestamp.now()
+      startedAt: now
     });
 
     return res.json({
       success: true,
       shiftId: shiftRef.id,
       segments,
-      multiplier: route.multiplier
+      multiplier: route.multiplier,
+      currentSegment: 1
     });
 
   } catch (error) {
@@ -596,6 +615,122 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
 
     return res.status(500).json({
       error: "Не удалось начать смену."
+    });
+  }
+});
+
+// --------------------------------------------------
+// USER: SHIFT PROGRESS
+// --------------------------------------------------
+
+app.post("/api/shifts/progress", requireUser, async (req, res) => {
+  const shiftId = String(req.body?.shiftId || "");
+
+  if (!/^[A-Za-z0-9]{10,40}$/.test(shiftId)) {
+    return res.status(400).json({
+      error: "Некорректный номер смены."
+    });
+  }
+
+  try {
+    const shiftRef = db.collection("shifts").doc(shiftId);
+
+    const result = await db.runTransaction(async transaction => {
+      const shiftSnap = await transaction.get(shiftRef);
+
+      if (!shiftSnap.exists) {
+        throw new Error("Смена не найдена.");
+      }
+
+      const shift = shiftSnap.data();
+
+      if (shift.uid !== req.userUid) {
+        throw new Error("Эта смена принадлежит другому пользователю.");
+      }
+
+      if (shift.status !== "active") {
+        throw new Error("Смена уже не активна.");
+      }
+
+      if (shift.allSegmentsCompleted === true) {
+        return {
+          currentSegment: shift.segments,
+          allSegmentsCompleted: true,
+          alreadyCompleted: true
+        };
+      }
+
+      const segments = shift.segments;
+      const currentSegment = shift.currentSegment;
+
+      if (
+        !Number.isSafeInteger(segments) ||
+        !Number.isSafeInteger(currentSegment) ||
+        segments < 1 ||
+        currentSegment < 1 ||
+        currentSegment > segments
+      ) {
+        throw new Error("Некорректный прогресс смены.");
+      }
+
+      const segmentStartedAt = shift.segmentStartedAt?.toMillis();
+
+      if (!segmentStartedAt) {
+        throw new Error("Не удалось определить начало перегона.");
+      }
+
+      const elapsed = Date.now() - segmentStartedAt;
+
+      // Минимальное время одного перегона — 210 секунд
+      const MIN_SEGMENT_DURATION_MS = 210000;
+
+      if (elapsed < MIN_SEGMENT_DURATION_MS) {
+        throw new Error("Перегон ещё не завершён.");
+      }
+
+      // Последний перегон завершён
+      if (currentSegment >= segments) {
+        transaction.update(shiftRef, {
+          completedSegments: segments,
+          allSegmentsCompleted: true,
+          lastProgressAt: Timestamp.now()
+        });
+
+        return {
+          currentSegment: segments,
+          allSegmentsCompleted: true,
+          alreadyCompleted: false
+        };
+      }
+
+      // Переходим к следующему перегону
+      const nextSegment = currentSegment + 1;
+      const now = Timestamp.now();
+
+      transaction.update(shiftRef, {
+        completedSegments: currentSegment,
+        currentSegment: nextSegment,
+        segmentStartedAt: now,
+        lastProgressAt: now
+      });
+
+      return {
+        currentSegment: nextSegment,
+        allSegmentsCompleted: false,
+        alreadyCompleted: false
+      };
+    });
+
+    return res.json({
+      success: true,
+      ...result
+    });
+
+  } catch (error) {
+    console.error("shift progress failed:", error);
+
+    return res.status(400).json({
+      error: error.message || "Не удалось обновить прогресс смены."
     });
   }
 });
@@ -615,7 +750,6 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
 
   try {
     const shiftRef = db.collection("shifts").doc(shiftId);
-
     const userRef = db.collection("users").doc(req.userUid);
 
     const result = await db.runTransaction(async transaction => {
@@ -632,10 +766,12 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         throw new Error("Эта смена принадлежит другому пользователю.");
       }
 
+      // Защита от повторного начисления
       if (shift.status === "completed") {
         return {
           xp: shift.earnedXp,
           money: shift.earnedMoney,
+          earnedSegments: shift.earnedSegments,
           alreadyCompleted: true
         };
       }
@@ -650,30 +786,43 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         throw new Error("Не удалось определить время начала смены.");
       }
 
-      const elapsed = Date.now() - startedAt;
+      const segments = shift.segments;
 
-      const minimumDuration =
-        shift.segments * MIN_SEGMENT_DURATION_MS;
+      if (!Number.isSafeInteger(segments) || segments < 1) {
+        throw new Error("Некорректное количество перегонов.");
+      }
 
-      if (elapsed < minimumDuration) {
-        throw new Error("Смена ещё не может быть завершена.");
+      let earnedSegments;
+
+      if (shift.allSegmentsCompleted === true) {
+        earnedSegments = segments;
+      } else {
+        earnedSegments = Number.isSafeInteger(shift.currentSegment)
+          ? shift.currentSegment
+          : 0;
+      }
+
+      earnedSegments = Math.max(
+        0,
+        Math.min(earnedSegments, segments)
+      );
+
+      const multiplier = Number(shift.multiplier);
+
+      if (!Number.isFinite(multiplier) || multiplier <= 0) {
+        throw new Error("Некорректный множитель награды.");
       }
 
       let baseXp = 0;
       let baseMoney = 0;
 
-      for (let i = 0; i < shift.segments; i++) {
+      for (let i = 0; i < earnedSegments; i++) {
         baseXp += 50 + Math.floor(Math.random() * 76);
         baseMoney += 1000 + Math.floor(Math.random() * 1501);
       }
 
-      const earnedXp = Math.round(
-        baseXp * shift.multiplier
-      );
-
-      const earnedMoney = Math.round(
-        baseMoney * shift.multiplier
-      );
+      const earnedXp = Math.round(baseXp * multiplier);
+      const earnedMoney = Math.round(baseMoney * multiplier);
 
       transaction.update(userRef, {
         xp: FieldValue.increment(earnedXp),
@@ -684,12 +833,14 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         status: "completed",
         earnedXp,
         earnedMoney,
+        earnedSegments,
         completedAt: FieldValue.serverTimestamp()
       });
 
       return {
         xp: earnedXp,
         money: earnedMoney,
+        earnedSegments,
         alreadyCompleted: false
       };
     });
