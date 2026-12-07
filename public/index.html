@@ -18,7 +18,7 @@
     .card { background: white; padding: 24px; border-radius: 9px; margin-bottom: 20px; box-shadow: 0 2px 8px #0000000c; }
     h1 { font-size: 25px; margin-top: 0; }
     h3 { margin-top: 0; }
-    input, textarea { width: 100%; padding: 12px; border: 1px solid #ccd2d8; border-radius: 5px; font-size: 15px; margin: 8px 0 17px; font-family: inherit; }
+    input, textarea, select { width: 100%; padding: 12px; border: 1px solid #ccd2d8; border-radius: 5px; font-size: 15px; margin: 8px 0 17px; font-family: inherit; background: white; }
     textarea { min-height: 110px; resize: vertical; }
     label { font-size: 14px; font-weight: bold; }
     button { border: 0; border-radius: 5px; padding: 12px 18px; background: #2869a6; color: white; font-size: 14px; cursor: pointer; }
@@ -32,7 +32,7 @@
     .muted { color: #737d86; font-size: 13px; overflow-wrap: anywhere; }
     .error { color: #bd3030; }
     .success { color: #25834a; }
-    #publishMessage, #pushMessage, #loginMessage, #usersMessage { margin-top: 12px; font-size: 14px; }
+    #publishMessage, #pushMessage, #loginMessage, #usersMessage, #limitedMessage, #grantMessage { margin-top: 12px; font-size: 14px; }
     .send-button { background: #1976d2; }
     .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .toolbar input { flex: 1; min-width: 210px; margin: 8px 0; }
@@ -44,6 +44,10 @@
     .user-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
     .user-head strong { overflow-wrap: anywhere; }
     .status { display: inline-block; padding: 4px 8px; border-radius: 12px; background: #edf2f6; font-size: 12px; }
+    .limited-prefix { border: 1px solid #e1e5e9; padding: 16px; border-radius: 6px; margin-top: 12px; }
+    .limited-prefix h4 { margin: 0 0 8px; }
+    .limited-owners { color: #536575; font-size: 14px; overflow-wrap: anywhere; }
+    .limited-count { display: inline-block; margin-top: 8px; padding: 4px 8px; border-radius: 12px; background: #edf2f6; font-size: 12px; }
     @media (max-width: 600px) {
       main { margin: 18px auto; }
       .card { padding: 18px; }
@@ -93,6 +97,34 @@
     </div>
 
     <div class="card">
+      <h3>Выдача лимитированных префиксов</h3>
+      <p class="muted">Укажи UID игрока и выбери префикс. Выдача выполняется сервером и не списывает игровую валюту.</p>
+
+      <label for="grantUid">UID игрока</label>
+      <input id="grantUid" type="text" placeholder="Вставь UID игрока">
+
+      <label for="grantPrefix">Префикс</label>
+      <select id="grantPrefix">
+        <option value="first_player">Первый игрок</option>
+        <option value="tester">Тестер</option>
+        <option value="experienced">Опытный</option>
+        <option value="millionaire">Миллионер</option>
+        <option value="discoverer">Первооткрыватель</option>
+      </select>
+
+      <button id="grantPrefixBtn">Выдать префикс</button>
+      <div id="grantMessage"></div>
+    </div>
+
+    <div class="card">
+      <h3>Лимитированные префиксы</h3>
+      <p class="muted">Список игроков, получивших каждый из пяти лимитированных префиксов.</p>
+      <button id="reloadLimitedBtn" class="secondary">Обновить список</button>
+      <div id="limitedMessage" class="muted">Загрузка...</div>
+      <div id="limitedPrefixesList"></div>
+    </div>
+
+    <div class="card">
       <h3>Пуш-уведомления</h3>
       <p class="muted">Отправка настоящего push-уведомления всем подписчикам темы cppk_all.</p>
       <label for="pushTitle">Заголовок уведомления</label>
@@ -137,10 +169,11 @@
 
   const auth = firebase.auth();
   const db = firebase.firestore();
-  // После создания сервиса Render замени URL ниже на свой адрес вида https://cppk-admin-api.onrender.com
   const API_BASE_URL = "https://cppk-admin.onrender.com";
+
   async function apiRequest(path, payload = {}) {
     if (!auth.currentUser) throw new Error("Необходимо войти в аккаунт.");
+
     const idToken = await auth.currentUser.getIdToken();
     const response = await fetch(API_BASE_URL + path, {
       method: "POST",
@@ -150,8 +183,11 @@
       },
       body: JSON.stringify(payload)
     });
+
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Ошибка сервера (" + response.status + ").");
+    if (!response.ok) {
+      throw new Error(result.error || "Ошибка сервера (" + response.status + ").");
+    }
     return result;
   }
 
@@ -170,6 +206,7 @@
     if (isAdmin) {
       loadUpdates();
       loadUsers();
+      loadLimitedOwners();
     }
   });
 
@@ -179,6 +216,7 @@
     const message = document.getElementById("loginMessage");
     message.textContent = "Выполняется вход...";
     message.className = "";
+
     try {
       await auth.signInWithEmailAndPassword(email, password);
       message.textContent = "";
@@ -258,9 +296,11 @@
       const usernameWrap = makeField("Логин", "text", user.username || "");
       usernameWrap.input.maxLength = 20;
       usernameWrap.input.pattern = "[A-Za-z0-9_]{3,20}";
+
       const xpWrap = makeField("XP", "number", user.xp ?? 0);
       xpWrap.input.min = "0";
       xpWrap.input.step = "1";
+
       const balanceWrap = makeField("Баланс (₽)", "number", user.balance ?? 0);
       balanceWrap.input.min = "0";
       balanceWrap.input.step = "1";
@@ -344,7 +384,125 @@
     return "Стажёр";
   }
 
-  // НАСТОЯЩИЕ PUSH-УВЕДОМЛЕНИЯ ЧЕРЕЗ CLOUD FUNCTION
+  // ВЫДАЧА ЛИМИТИРОВАННЫХ ПРЕФИКСОВ
+  const LIMITED_PREFIXES = {
+    first_player: "Первый игрок",
+    tester: "Тестер",
+    experienced: "Опытный",
+    millionaire: "Миллионер",
+    discoverer: "Первооткрыватель"
+  };
+
+  document.getElementById("grantPrefixBtn").onclick = async () => {
+    const uidInput = document.getElementById("grantUid");
+    const prefixInput = document.getElementById("grantPrefix");
+    const message = document.getElementById("grantMessage");
+    const button = document.getElementById("grantPrefixBtn");
+
+    const uid = uidInput.value.trim();
+    const prefixId = prefixInput.value;
+
+    if (!uid) {
+      message.textContent = "Введи UID игрока.";
+      message.className = "error";
+      return;
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(LIMITED_PREFIXES, prefixId)) {
+      message.textContent = "Выбран неизвестный префикс.";
+      message.className = "error";
+      return;
+    }
+
+    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+      message.textContent = "Недостаточно прав администратора.";
+      message.className = "error";
+      return;
+    }
+
+    const prefixName = LIMITED_PREFIXES[prefixId];
+    if (!confirm("Выдать игроку " + uid + " префикс «" + prefixName + "»?")) {
+      return;
+    }
+
+    button.disabled = true;
+    message.textContent = "Выдача префикса...";
+    message.className = "muted";
+
+    try {
+      const result = await apiRequest("/api/admin/prefixes/grant", {
+        uid: uid,
+        prefixId: prefixId
+      });
+
+      message.textContent = result.message ||
+        "Префикс «" + prefixName + "» успешно выдан игроку.";
+      message.className = "success";
+
+      uidInput.value = "";
+      await loadLimitedOwners();
+
+    } catch (error) {
+      message.textContent = "Не удалось выдать префикс: " + error.message;
+      message.className = "error";
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  // СПИСОК ОБЛАДАТЕЛЕЙ ЛИМИТИРОВАННЫХ ПРЕФИКСОВ
+  document.getElementById("reloadLimitedBtn").onclick = loadLimitedOwners;
+
+  async function loadLimitedOwners() {
+    const message = document.getElementById("limitedMessage");
+    const list = document.getElementById("limitedPrefixesList");
+    const button = document.getElementById("reloadLimitedBtn");
+
+    message.textContent = "Загрузка обладателей префиксов...";
+    message.className = "muted";
+    list.replaceChildren();
+    button.disabled = true;
+
+    try {
+      const result = await apiRequest("/api/prefixes/state");
+      const owners = result.limitedOwners || {};
+      let totalOwners = 0;
+
+      Object.entries(LIMITED_PREFIXES).forEach(([prefixId, prefixName]) => {
+        const usernames = Array.isArray(owners[prefixId]) ? owners[prefixId] : [];
+        totalOwners += usernames.length;
+
+        const card = document.createElement("div");
+        card.className = "limited-prefix";
+
+        const heading = document.createElement("h4");
+        heading.textContent = prefixName;
+
+        const names = document.createElement("div");
+        names.className = "limited-owners";
+        names.textContent = usernames.length
+          ? usernames.join(", ")
+          : "Пока нет обладателей.";
+
+        const count = document.createElement("span");
+        count.className = "limited-count";
+        count.textContent = "Обладателей: " + usernames.length;
+
+        card.append(heading, names, count);
+        list.appendChild(card);
+      });
+
+      message.textContent = "Список обновлён. Всего обладателей: " + totalOwners + ".";
+      message.className = "success";
+    } catch (error) {
+      message.textContent = "Не удалось загрузить список: " + error.message;
+      message.className = "error";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // PUSH-УВЕДОМЛЕНИЯ
   document.getElementById("sendPushBtn").onclick = async () => {
     const title = document.getElementById("pushTitle").value.trim();
     const body = document.getElementById("pushBody").value.trim();
@@ -366,6 +524,7 @@
     button.disabled = true;
     message.textContent = "Отправка...";
     message.className = "";
+
     try {
       const result = await apiRequest("/api/notifications/send", { title, body });
       message.textContent = result.pushSent
@@ -404,6 +563,7 @@
     button.disabled = true;
     message.textContent = "Публикация...";
     message.className = "";
+
     try {
       await db.collection("updates").add({
         version, title, description,
@@ -411,6 +571,7 @@
         publishedAt: firebase.firestore.FieldValue.serverTimestamp(),
         createdBy: auth.currentUser.uid
       });
+
       message.textContent = "Обновление опубликовано!";
       message.className = "success";
       document.getElementById("version").value = "";
@@ -425,32 +586,41 @@
     }
   };
 
+  // ОПУБЛИКОВАННЫЕ ОБНОВЛЕНИЯ
   async function loadUpdates() {
     const list = document.getElementById("updatesList");
     list.textContent = "Загрузка...";
+
     try {
       const snapshot = await db.collection("updates")
         .where("status", "==", "published")
         .orderBy("publishedAt", "desc")
         .get();
+
       list.replaceChildren();
+
       if (snapshot.empty) {
         list.textContent = "Пока нет опубликованных обновлений.";
         return;
       }
+
       snapshot.forEach(doc => {
         const data = doc.data();
         const item = document.createElement("div");
         item.className = "update";
+
         const heading = document.createElement("strong");
         heading.textContent = data.title + " — версия " + data.version;
+
         const description = document.createElement("p");
         description.textContent = data.description;
+
         const date = document.createElement("div");
         date.className = "muted";
         date.textContent = data.publishedAt
           ? data.publishedAt.toDate().toLocaleString("ru-RU")
           : "Дата публикации не определена";
+
         item.append(heading, description, date);
         list.appendChild(item);
       });
