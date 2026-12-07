@@ -902,6 +902,7 @@ app.post("/api/shifts/start", requireUser, async (req, res) => {
 // USER: PREFIX STATE AND SHOPS
 // --------------------------------------------------
 
+
 app.post("/api/prefixes/state", requireUser, async (req, res) => {
   try {
     const userSnap = await db.collection("users")
@@ -915,20 +916,58 @@ app.post("/api/prefixes/state", requireUser, async (req, res) => {
     }
 
     const user = userSnap.data();
+
     const owned = Array.isArray(user.prefixes)
       ? user.prefixes
       : [];
+
+    // Получаем обладателей всех лимитированных префиксов
+    const limitedPrefixIds = [
+      "first_player",
+      "tester",
+      "experienced",
+      "millionaire",
+      "discoverer"
+    ];
+
+    const limitedOwners = {};
+
+    await Promise.all(
+      limitedPrefixIds.map(async prefixId => {
+        const ownersSnapshot = await db.collection("users")
+          .where("prefixes", "array-contains", prefixId)
+          .get();
+
+        limitedOwners[prefixId] = ownersSnapshot.docs
+          .map(doc => {
+            const data = doc.data() || {};
+
+            return typeof data.username === "string"
+              ? data.username.trim()
+              : "";
+          })
+          .filter(username => username.length > 0)
+          .sort((a, b) => a.localeCompare(b, "ru"));
+      })
+    );
 
     const dailyIds = getDailyPrefixIds();
 
     return res.json({
       success: true,
-      balance: Number.isSafeInteger(user.balance) ? user.balance : 0,
+      balance: Number.isSafeInteger(user.balance)
+        ? user.balance
+        : 0,
+
       prefixes: owned,
       activePrefix: user.activePrefix || null,
       bonuses: getPrefixBonuses(user),
+
+      limitedOwners,
+
       regularShop: Object.values(PREFIXES)
         .filter(prefix => prefix.shop === "regular"),
+
       dailyShop: dailyIds.map(id => PREFIXES[id])
     });
 
@@ -940,6 +979,7 @@ app.post("/api/prefixes/state", requireUser, async (req, res) => {
     });
   }
 });
+
 
 // --------------------------------------------------
 // USER: BUY PREFIX
