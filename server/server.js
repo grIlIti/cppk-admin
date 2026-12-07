@@ -1,73 +1,292 @@
+
 const express = require("express");
-const { initializeApp, cert, getApps } = require("firebase-admin/app");
+
+const {
+  initializeApp,
+  cert,
+  getApps
+} = require("firebase-admin/app");
+
 const { getAuth } = require("firebase-admin/auth");
-const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+
+const {
+  getFirestore,
+  FieldValue,
+  Timestamp
+} = require("firebase-admin/firestore");
+
 const { getMessaging } = require("firebase-admin/messaging");
 
 const app = express();
+
+const ADMIN_UID = "esebZwtTv4T1ykFpDACYU2ut13d2";
+const PORT = process.env.PORT || 10000;
+
+// Минимальное время на один участок маршрута.
+// Сейчас установлено 3,5 минуты.
+const MIN_SEGMENT_DURATION_MS = 210000;
+
+// --------------------------------------------------
+// CORS
+// --------------------------------------------------
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
+
   if (origin) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
-  res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  if (req.method === "OPTIONS") return res.sendStatus(204);
+
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Authorization, Content-Type"
+  );
+
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, POST, OPTIONS"
+  );
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+
   next();
 });
+
 app.use(express.json({ limit: "32kb" }));
 
-const ADMIN_UID = "esebZwtTv4T1ykFpDACYU2ut13d2";
-const PORT = process.env.PORT || 10000;
+// --------------------------------------------------
+// FIREBASE
+// --------------------------------------------------
 
 function initializeFirebaseAdmin() {
   if (getApps().length) return;
 
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+
   if (!raw) {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON environment variable is missing.");
+    throw new Error(
+      "FIREBASE_SERVICE_ACCOUNT_JSON environment variable is missing."
+    );
   }
 
   let serviceAccount;
+
   try {
     serviceAccount = JSON.parse(raw);
   } catch (error) {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON must contain valid service-account JSON.");
+    throw new Error(
+      "FIREBASE_SERVICE_ACCOUNT_JSON must contain valid JSON."
+    );
   }
 
   initializeApp({
     credential: cert({
       projectId: serviceAccount.project_id,
       clientEmail: serviceAccount.client_email,
-      privateKey: String(serviceAccount.private_key || "").replace(/\\n/g, "\n")
+      privateKey: String(serviceAccount.private_key || "")
+        .replace(/\\n/g, "\n")
     })
   });
 }
 
 initializeFirebaseAdmin();
+
 const db = getFirestore();
+
+// --------------------------------------------------
+// AUTHORIZATION
+// --------------------------------------------------
 
 async function requireAdmin(req, res, next) {
   try {
     const header = req.headers.authorization || "";
     const match = header.match(/^Bearer\s+(.+)$/i);
-    if (!match) return res.status(401).json({ error: "Необходимо войти в аккаунт." });
+
+    if (!match) {
+      return res.status(401).json({
+        error: "Необходимо войти в аккаунт."
+      });
+    }
 
     const decoded = await getAuth().verifyIdToken(match[1]);
+
     if (decoded.uid !== ADMIN_UID) {
-      return res.status(403).json({ error: "Недостаточно прав." });
+      return res.status(403).json({
+        error: "Недостаточно прав."
+      });
     }
 
     req.adminUid = decoded.uid;
+
     next();
   } catch (error) {
-    console.warn("Authentication failed:", error.message);
-    return res.status(401).json({ error: "Сессия недействительна. Войди снова." });
+    console.warn("Admin authentication failed:", error.message);
+
+    return res.status(401).json({
+      error: "Сессия недействительна. Войди снова."
+    });
   }
 }
 
-app.get("/health", (req, res) => res.status(200).send("ok"));
+async function requireUser(req, res, next) {
+  try {
+    const header = req.headers.authorization || "";
+    const match = header.match(/^Bearer\s+(.+)$/i);
+
+    if (!match) {
+      return res.status(401).json({
+        error: "Необходимо войти в аккаунт."
+      });
+    }
+
+    const decoded = await getAuth().verifyIdToken(match[1]);
+
+    req.userUid = decoded.uid;
+
+    next();
+  } catch (error) {
+    return res.status(401).json({
+      error: "Сессия недействительна. Войдите снова."
+    });
+  }
+}
+
+// --------------------------------------------------
+// RANKS
+// --------------------------------------------------
+
+function getRankLevel(xp, isDirector) {
+  if (isDirector) return 5;
+  if (xp >= 9500) return 4;
+  if (xp >= 4500) return 3;
+  if (xp >= 1500) return 2;
+  if (xp >= 200) return 1;
+
+  return 0;
+}
+
+// --------------------------------------------------
+// ROUTES
+// --------------------------------------------------
+
+const PRESET_ROUTES = {
+  "6020": {
+    requiredRank: 0,
+    multiplier: 1.0,
+    stations: [
+      "Львовская",
+      "Гривно",
+      "Подольск",
+      "Царицыно"
+    ]
+  },
+
+  "6084": {
+    requiredRank: 1,
+    multiplier: 1.0,
+    stations: [
+      "Чехов",
+      "Столбовая",
+      "Львовская",
+      "Гривно",
+      "Подольск",
+      "Царицыно"
+    ]
+  },
+
+  "6082": {
+    requiredRank: 2,
+    multiplier: 1.0,
+    stations: [
+      "Чехов",
+      "Столбовая",
+      "Львовская",
+      "Гривно",
+      "Подольск",
+      "Царицыно",
+      "Люблино",
+      "Печатники",
+      "Текстильщики",
+      "Москва Курская"
+    ]
+  },
+
+  "7146": {
+    requiredRank: 3,
+    multiplier: 1.5,
+    stations: [
+      "Серпухов",
+      "Чехов",
+      "Столбовая",
+      "Львовская",
+      "Гривно",
+      "Подольск",
+      "Царицыно",
+      "Люблино",
+      "Печатники",
+      "Текстильщики",
+      "Москва Курская"
+    ]
+  },
+
+  "850": {
+    requiredRank: 4,
+    multiplier: 2.0,
+    stations: [
+      "Тула-1-Курская",
+      "Тарусская",
+      "Серпухов",
+      "Чехов",
+      "Столбовая",
+      "Львовская",
+      "Гривно",
+      "Подольск",
+      "Царицыно",
+      "Люблино",
+      "Печатники",
+      "Текстильщики",
+      "Москва Курская"
+    ]
+  },
+
+  "726": {
+    requiredRank: 5,
+    multiplier: 7.0,
+    stations: [
+      "Курск",
+      "Тула-1-Курская",
+      "Серпухов",
+      "Москва Курская"
+    ]
+  },
+
+  "746": {
+    requiredRank: 5,
+    multiplier: 8.0,
+    stations: [
+      "Белгород",
+      "Курск",
+      "Орёл",
+      "Тула-1-Курская",
+      "Москва Курская"
+    ]
+  }
+};
+
+// --------------------------------------------------
+// HEALTH
+// --------------------------------------------------
+
+app.get("/health", (req, res) => {
+  res.status(200).send("ok");
+});
+
+// --------------------------------------------------
+// ADMIN: USERS LIST
+// --------------------------------------------------
 
 app.post("/api/users/list", requireAdmin, async (req, res) => {
   try {
@@ -78,49 +297,92 @@ app.post("/api/users/list", requireAdmin, async (req, res) => {
 
     const users = snapshot.docs.map(doc => {
       const data = doc.data() || {};
+
       return {
         uid: doc.id,
-        username: typeof data.username === "string" ? data.username : "",
-        xp: Number.isSafeInteger(data.xp) && data.xp >= 0 ? data.xp : 0,
-        balance: Number.isSafeInteger(data.balance) && data.balance >= 0 ? data.balance : 0,
+
+        username:
+          typeof data.username === "string"
+            ? data.username
+            : "",
+
+        xp:
+          Number.isSafeInteger(data.xp) && data.xp >= 0
+            ? data.xp
+            : 0,
+
+        balance:
+          Number.isSafeInteger(data.balance) && data.balance >= 0
+            ? data.balance
+            : 0,
+
         isDirector: data.isDirector === true
       };
     });
 
     return res.json({ users });
+
   } catch (error) {
     console.error("list users failed:", error);
-    return res.status(500).json({ error: "Не удалось загрузить список пользователей." });
+
+    return res.status(500).json({
+      error: "Не удалось загрузить список пользователей."
+    });
   }
 });
+
+// --------------------------------------------------
+// ADMIN: UPDATE USER
+// --------------------------------------------------
 
 app.post("/api/users/update", requireAdmin, async (req, res) => {
   const uid = String(req.body?.uid || "").trim();
   const username = String(req.body?.username || "").trim();
+
   const xp = req.body?.xp;
   const balance = req.body?.balance;
   const isDirector = req.body?.isDirector;
 
   if (!uid || uid.length > 128) {
-    return res.status(400).json({ error: "Некорректный UID." });
+    return res.status(400).json({
+      error: "Некорректный UID."
+    });
   }
+
   if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
-    return res.status(400).json({ error: "Логин должен содержать 3–20 символов: латинские буквы, цифры или _." });
+    return res.status(400).json({
+      error: "Логин должен содержать 3–20 символов: латинские буквы, цифры или _."
+    });
   }
-  if (!Number.isSafeInteger(xp) || xp < 0 || !Number.isSafeInteger(balance) || balance < 0) {
-    return res.status(400).json({ error: "XP и баланс должны быть целыми неотрицательными числами." });
+
+  if (
+    !Number.isSafeInteger(xp) ||
+    xp < 0 ||
+    !Number.isSafeInteger(balance) ||
+    balance < 0
+  ) {
+    return res.status(400).json({
+      error: "XP и баланс должны быть целыми неотрицательными числами."
+    });
   }
+
   if (typeof isDirector !== "boolean") {
-    return res.status(400).json({ error: "Некорректное значение статуса директора." });
+    return res.status(400).json({
+      error: "Некорректное значение статуса директора."
+    });
   }
 
   const userRef = db.collection("users").doc(uid);
+
   const newUsernameLower = username.toLowerCase();
-  const newUsernameRef = db.collection("usernames").doc(newUsernameLower);
+
+  const newUsernameRef = db.collection("usernames")
+    .doc(newUsernameLower);
 
   try {
     await db.runTransaction(async transaction => {
       const userSnap = await transaction.get(userRef);
+
       if (!userSnap.exists) {
         const error = new Error("Пользователь не найден.");
         error.status = 404;
@@ -128,60 +390,121 @@ app.post("/api/users/update", requireAdmin, async (req, res) => {
       }
 
       const oldData = userSnap.data() || {};
-      const oldUsernameLower = String(oldData.usernameLower || "").toLowerCase();
+
+      const oldUsernameLower =
+        String(oldData.usernameLower || "").toLowerCase();
+
       let newUsernameSnap = null;
       let oldUsernameRef = null;
       let oldUsernameSnap = null;
 
       if (oldUsernameLower !== newUsernameLower) {
         newUsernameSnap = await transaction.get(newUsernameRef);
+
         if (oldUsernameLower) {
-          oldUsernameRef = db.collection("usernames").doc(oldUsernameLower);
+          oldUsernameRef = db.collection("usernames")
+            .doc(oldUsernameLower);
+
           oldUsernameSnap = await transaction.get(oldUsernameRef);
         }
-        if (newUsernameSnap.exists && newUsernameSnap.data()?.uid !== uid) {
+
+        if (
+          newUsernameSnap.exists &&
+          newUsernameSnap.data()?.uid !== uid
+        ) {
           const error = new Error("Этот логин уже занят.");
           error.status = 409;
           throw error;
         }
       }
 
-      if (oldUsernameLower !== newUsernameLower || oldData.username !== username) {
+      if (
+        oldUsernameLower !== newUsernameLower ||
+        oldData.username !== username
+      ) {
         transaction.set(newUsernameRef, {
           uid,
           username,
-          createdAt: oldData.registeredAt || FieldValue.serverTimestamp()
+          createdAt:
+            oldData.registeredAt || FieldValue.serverTimestamp()
         });
       }
 
-      if (oldUsernameRef && oldUsernameSnap?.exists && oldUsernameSnap.data()?.uid === uid) {
+      if (
+        oldUsernameRef &&
+        oldUsernameSnap?.exists &&
+        oldUsernameSnap.data()?.uid === uid
+      ) {
         transaction.delete(oldUsernameRef);
       }
 
-      transaction.update(userRef, { username, usernameLower: newUsernameLower, xp, balance, isDirector });
+      transaction.update(userRef, {
+        username,
+        usernameLower: newUsernameLower,
+        xp,
+        balance,
+        isDirector
+      });
     });
 
-    return res.json({ success: true, user: { uid, username, xp, balance, isDirector } });
+    return res.json({
+      success: true,
+      user: {
+        uid,
+        username,
+        xp,
+        balance,
+        isDirector
+      }
+    });
+
   } catch (error) {
-    if (error.status) return res.status(error.status).json({ error: error.message });
+    if (error.status) {
+      return res.status(error.status).json({
+        error: error.message
+      });
+    }
+
     console.error("update user failed:", error);
-    return res.status(500).json({ error: "Не удалось сохранить профиль." });
+
+    return res.status(500).json({
+      error: "Не удалось сохранить профиль."
+    });
   }
 });
+
+// --------------------------------------------------
+// ADMIN: SEND PUSH NOTIFICATION
+// --------------------------------------------------
 
 app.post("/api/notifications/send", requireAdmin, async (req, res) => {
   const title = String(req.body?.title || "").trim();
   const body = String(req.body?.body || "").trim();
-  if (!title || !body) return res.status(400).json({ error: "Заполни заголовок и текст." });
+
+  if (!title || !body) {
+    return res.status(400).json({
+      error: "Заполни заголовок и текст."
+    });
+  }
+
   if (title.length > 80 || body.length > 300) {
-    return res.status(400).json({ error: "Слишком длинное уведомление." });
+    return res.status(400).json({
+      error: "Слишком длинное уведомление."
+    });
   }
 
   try {
     const messageId = await getMessaging().send({
       topic: "cppk_all",
-      notification: { title, body },
-      android: { priority: "high" }
+
+      notification: {
+        title,
+        body
+      },
+
+      android: {
+        priority: "high"
+      }
     });
 
     await db.collection("notifications").add({
@@ -191,14 +514,296 @@ app.post("/api/notifications/send", requireAdmin, async (req, res) => {
       createdBy: req.adminUid
     });
 
-    return res.json({ success: true, pushSent: true, messageId });
+    return res.json({
+      success: true,
+      pushSent: true,
+      messageId
+    });
+
   } catch (error) {
     console.error("notification send failed:", error);
+
     return res.status(500).json({
       error: "Не удалось отправить push или сохранить уведомление. Проверь права сервисного аккаунта и FCM."
     });
   }
 });
+
+// --------------------------------------------------
+// USER: START SHIFT
+// --------------------------------------------------
+
+app.post("/api/shifts/start", requireUser, async (req, res) => {
+  try {
+    const trainNumber = String(req.body?.trainNumber || "");
+
+    const route = PRESET_ROUTES[trainNumber];
+
+    if (!route) {
+      return res.status(400).json({
+        error: "Неизвестный маршрут."
+      });
+    }
+
+    const userRef = db.collection("users").doc(req.userUid);
+
+    const userSnap = await userRef.get();
+
+    if (!userSnap.exists) {
+      return res.status(404).json({
+        error: "Профиль пользователя не найден."
+      });
+    }
+
+    const user = userSnap.data();
+
+    const xp =
+      Number.isSafeInteger(user.xp) ? user.xp : 0;
+
+    const rank = getRankLevel(
+      xp,
+      user.isDirector === true
+    );
+
+    if (rank < route.requiredRank) {
+      return res.status(403).json({
+        error: "Вашего звания недостаточно для этого маршрута."
+      });
+    }
+
+    const segments = route.stations.length - 1;
+
+    const shiftRef = db.collection("shifts").doc();
+
+    await shiftRef.set({
+      uid: req.userUid,
+      trainNumber,
+      segments,
+      multiplier: route.multiplier,
+      status: "active",
+      startedAt: Timestamp.now()
+    });
+
+    return res.json({
+      success: true,
+      shiftId: shiftRef.id,
+      segments,
+      multiplier: route.multiplier
+    });
+
+  } catch (error) {
+    console.error("shift start failed:", error);
+
+    return res.status(500).json({
+      error: "Не удалось начать смену."
+    });
+  }
+});
+
+// --------------------------------------------------
+// USER: COMPLETE SHIFT
+// --------------------------------------------------
+
+app.post("/api/shifts/complete", requireUser, async (req, res) => {
+  const shiftId = String(req.body?.shiftId || "");
+
+  if (!/^[A-Za-z0-9]{10,40}$/.test(shiftId)) {
+    return res.status(400).json({
+      error: "Некорректный номер смены."
+    });
+  }
+
+  try {
+    const shiftRef = db.collection("shifts").doc(shiftId);
+
+    const userRef = db.collection("users").doc(req.userUid);
+
+    const result = await db.runTransaction(async transaction => {
+      const shiftSnap = await transaction.get(shiftRef);
+      const userSnap = await transaction.get(userRef);
+
+      if (!shiftSnap.exists || !userSnap.exists) {
+        throw new Error("Смена или профиль не найдены.");
+      }
+
+      const shift = shiftSnap.data();
+
+      if (shift.uid !== req.userUid) {
+        throw new Error("Эта смена принадлежит другому пользователю.");
+      }
+
+      if (shift.status === "completed") {
+        return {
+          xp: shift.earnedXp,
+          money: shift.earnedMoney,
+          alreadyCompleted: true
+        };
+      }
+
+      if (shift.status !== "active") {
+        throw new Error("Смена уже недействительна.");
+      }
+
+      const startedAt = shift.startedAt?.toMillis();
+
+      if (!startedAt) {
+        throw new Error("Не удалось определить время начала смены.");
+      }
+
+      const elapsed = Date.now() - startedAt;
+
+      const minimumDuration =
+        shift.segments * MIN_SEGMENT_DURATION_MS;
+
+      if (elapsed < minimumDuration) {
+        throw new Error("Смена ещё не может быть завершена.");
+      }
+
+      let baseXp = 0;
+      let baseMoney = 0;
+
+      for (let i = 0; i < shift.segments; i++) {
+        baseXp += 50 + Math.floor(Math.random() * 76);
+        baseMoney += 1000 + Math.floor(Math.random() * 1501);
+      }
+
+      const earnedXp = Math.round(
+        baseXp * shift.multiplier
+      );
+
+      const earnedMoney = Math.round(
+        baseMoney * shift.multiplier
+      );
+
+      transaction.update(userRef, {
+        xp: FieldValue.increment(earnedXp),
+        balance: FieldValue.increment(earnedMoney)
+      });
+
+      transaction.update(shiftRef, {
+        status: "completed",
+        earnedXp,
+        earnedMoney,
+        completedAt: FieldValue.serverTimestamp()
+      });
+
+      return {
+        xp: earnedXp,
+        money: earnedMoney,
+        alreadyCompleted: false
+      };
+    });
+
+    return res.json({
+      success: true,
+      ...result
+    });
+
+  } catch (error) {
+    console.error("shift complete failed:", error);
+
+    return res.status(400).json({
+      error: error.message || "Не удалось завершить смену."
+    });
+  }
+});
+
+// --------------------------------------------------
+// USER: TICKET REWARDS AND FINE BONUS
+// --------------------------------------------------
+
+app.post("/api/rewards/tickets", requireUser, async (req, res) => {
+  const accepted = req.body?.accepted;
+  const rejected = req.body?.rejected;
+  const fineAmount = req.body?.fineAmount;
+
+  const claimId = String(req.body?.claimId || "");
+
+  if (
+    !Number.isSafeInteger(accepted) ||
+    accepted < 0 ||
+
+    !Number.isSafeInteger(rejected) ||
+    rejected < 0 ||
+
+    accepted + rejected > 50 ||
+
+    ![0, 200].includes(fineAmount) ||
+
+    !/^[A-Za-z0-9-]{20,50}$/.test(claimId)
+  ) {
+    return res.status(400).json({
+      error: "Некорректные данные награды."
+    });
+  }
+
+  try {
+    const userRef = db.collection("users").doc(req.userUid);
+
+    const claimRef = db.collection("rewardClaims")
+      .doc(req.userUid + "_" + claimId);
+
+    const result = await db.runTransaction(async transaction => {
+      const claimSnap = await transaction.get(claimRef);
+
+      const userSnap = await transaction.get(userRef);
+
+      if (!userSnap.exists) {
+        throw new Error("Профиль пользователя не найден.");
+      }
+
+      if (claimSnap.exists) {
+        return {
+          money: claimSnap.data().money,
+          alreadyClaimed: true
+        };
+      }
+
+      const checks = accepted + rejected;
+
+      const checkReward = checks * 50;
+
+      // Полная сумма штрафа делится на два.
+      const fineBonus = Math.floor(fineAmount / 2);
+
+      const totalMoney = checkReward + fineBonus;
+
+      transaction.update(userRef, {
+        balance: FieldValue.increment(totalMoney)
+      });
+
+      transaction.set(claimRef, {
+        uid: req.userUid,
+        accepted,
+        rejected,
+        fineAmount,
+        money: totalMoney,
+        createdAt: FieldValue.serverTimestamp()
+      });
+
+      return {
+        money: totalMoney,
+        alreadyClaimed: false
+      };
+    });
+
+    return res.json({
+      success: true,
+      ...result
+    });
+
+  } catch (error) {
+    console.error("ticket reward failed:", error);
+
+    return res.status(400).json({
+      error: error.message || "Не удалось начислить награду."
+    });
+  }
+});
+
+// --------------------------------------------------
+// START SERVER
+// --------------------------------------------------
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`CPPK admin API listening on port ${PORT}`);
