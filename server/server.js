@@ -522,7 +522,9 @@ const DAILY_PREFIX_POOLS = {
 };
 
 function getDailyPrefixIds() {
-  const dayNumber = Math.floor(Date.now() / 86400000);
+  const dayNumber = Math.floor(
+    (Date.now() + 3 * 60 * 60 * 1000) / 86400000
+  );
 
   return Object.entries(DAILY_PREFIX_POOLS).map(
     ([rarity, ids], index) => {
