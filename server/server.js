@@ -728,7 +728,9 @@ app.post("/api/rewards/tickets", requireUser, async (req, res) => {
 
     accepted + rejected > 50 ||
 
-    ![0, 200].includes(fineAmount) ||
+    !Number.isSafeInteger(fineAmount) ||
+    fineAmount < 0 ||
+    fineAmount > 100000 ||
 
     !/^[A-Za-z0-9-]{20,50}$/.test(claimId)
   ) {
