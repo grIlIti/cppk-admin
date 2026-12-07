@@ -807,6 +807,78 @@ app.post("/api/notifications/send", requireAdmin, async (req, res) => {
   }
 });
 
+
+// --------------------------------------------------
+// USER: SAVE APP USAGE TIME
+// --------------------------------------------------
+
+app.post("/api/users/time", requireUser, async (req, res) => {
+  const seconds = req.body?.seconds;
+  const batchId = String(req.body?.batchId || "");
+
+  if (
+    !Number.isSafeInteger(seconds) ||
+    seconds < 1 ||
+    seconds > 120 ||
+    !/^[A-Za-z0-9-]{20,50}$/.test(batchId)
+  ) {
+    return res.status(400).json({
+      error: "Некорректные данные времени."
+    });
+  }
+
+  try {
+    const userRef = db.collection("users").doc(req.userUid);
+
+    // Один пакет времени нельзя засчитать дважды,
+    // даже если приложение повторит запрос.
+    const claimRef = db.collection("usageTimeClaims")
+      .doc(req.userUid + "_" + batchId);
+
+    const result = await db.runTransaction(async transaction => {
+      const claimSnap = await transaction.get(claimRef);
+      const userSnap = await transaction.get(userRef);
+
+      if (!userSnap.exists) {
+        throw new Error("Профиль пользователя не найден.");
+      }
+
+      if (claimSnap.exists) {
+        return {
+          alreadySaved: true
+        };
+      }
+
+      transaction.update(userRef, {
+        appTimeSeconds: FieldValue.increment(seconds)
+      });
+
+      transaction.set(claimRef, {
+        uid: req.userUid,
+        seconds,
+        createdAt: FieldValue.serverTimestamp()
+      });
+
+      return {
+        alreadySaved: false
+      };
+    });
+
+    return res.json({
+      success: true,
+      ...result
+    });
+
+  } catch (error) {
+    console.error("app usage save failed:", error);
+
+    return res.status(400).json({
+      error: error.message || "Не удалось сохранить время."
+    });
+  }
+});
+
+
 // --------------------------------------------------
 // USER: START SHIFT
 // --------------------------------------------------
@@ -1336,6 +1408,7 @@ app.post("/api/shifts/progress", requireUser, async (req, res) => {
   }
 });
 
+
 // --------------------------------------------------
 // USER: COMPLETE SHIFT
 // --------------------------------------------------
@@ -1362,17 +1435,20 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
       }
 
       const shift = shiftSnap.data();
+      const user = userSnap.data() || {};
 
       if (shift.uid !== req.userUid) {
         throw new Error("Эта смена принадлежит другому пользователю.");
       }
 
-      // Защита от повторного начисления
+      // Защита от повторного начисления.
       if (shift.status === "completed") {
         return {
           xp: shift.earnedXp,
           money: shift.earnedMoney,
           earnedSegments: shift.earnedSegments,
+          fullyCompleted: shift.fullyCompleted === true,
+          completedShifts: shift.completedShiftsAfter ?? null,
           alreadyCompleted: true
         };
       }
@@ -1408,6 +1484,11 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         Math.min(earnedSegments, segments)
       );
 
+      // Полная смена — только если завершены абсолютно все перегоны.
+      const fullyCompleted =
+        shift.allSegmentsCompleted === true &&
+        earnedSegments === segments;
+
       const multiplier = Number(shift.multiplier);
 
       if (!Number.isFinite(multiplier) || multiplier <= 0) {
@@ -1422,26 +1503,44 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         baseMoney += 1000 + Math.floor(Math.random() * 1501);
       }
 
-      const bonuses = getPrefixBonuses(userSnap.data() || {});
+      const bonuses = getPrefixBonuses(user);
 
       const earnedXp = Math.round(
-         baseXp * multiplier * (1 + bonuses.xp / 100)
+        baseXp * multiplier * (1 + bonuses.xp / 100)
       );
 
       const earnedMoney = Math.round(
         baseMoney * multiplier * (1 + bonuses.money / 100)
       );
 
-      transaction.update(userRef, {
+      const oldCompletedShifts =
+        Number.isSafeInteger(user.completedShifts) &&
+        user.completedShifts >= 0
+          ? user.completedShifts
+          : 0;
+
+      const completedShiftsAfter = fullyCompleted
+        ? oldCompletedShifts + 1
+        : oldCompletedShifts;
+
+      const userUpdates = {
         xp: FieldValue.increment(earnedXp),
         balance: FieldValue.increment(earnedMoney)
-      });
+      };
+
+      if (fullyCompleted) {
+        userUpdates.completedShifts = FieldValue.increment(1);
+      }
+
+      transaction.update(userRef, userUpdates);
 
       transaction.update(shiftRef, {
         status: "completed",
         earnedXp,
         earnedMoney,
         earnedSegments,
+        fullyCompleted,
+        completedShiftsAfter,
         completedAt: FieldValue.serverTimestamp()
       });
 
@@ -1449,6 +1548,8 @@ app.post("/api/shifts/complete", requireUser, async (req, res) => {
         xp: earnedXp,
         money: earnedMoney,
         earnedSegments,
+        fullyCompleted,
+        completedShifts: completedShiftsAfter,
         alreadyCompleted: false
       };
     });
