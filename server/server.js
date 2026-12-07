@@ -276,6 +276,282 @@ const PRESET_ROUTES = {
   }
 };
 
+
+// --------------------------------------------------
+// PREFIXES
+// --------------------------------------------------
+
+const PREFIXES = {
+  // Обычный магазин
+  novice: {
+    id: "novice",
+    name: "Новичок",
+    rarity: "common",
+    xp: 3,
+    money: 0,
+    price: 5000,
+    shop: "regular"
+  },
+  passenger: {
+    id: "passenger",
+    name: "Пассажир",
+    rarity: "common",
+    xp: 0,
+    money: 3,
+    price: 7000,
+    shop: "regular"
+  },
+  controller: {
+    id: "controller",
+    name: "Контролёр",
+    rarity: "rare",
+    xp: 7,
+    money: 0,
+    price: 14000,
+    shop: "regular"
+  },
+  inspector: {
+    id: "inspector",
+    name: "Инспектор",
+    rarity: "rare",
+    xp: 0,
+    money: 7,
+    price: 18000,
+    shop: "regular"
+  },
+  senior_inspector: {
+    id: "senior_inspector",
+    name: "Старший инспектор",
+    rarity: "epic",
+    xp: 12,
+    money: 0,
+    price: 28000,
+    shop: "regular"
+  },
+  expert: {
+    id: "expert",
+    name: "Эксперт",
+    rarity: "epic",
+    xp: 10,
+    money: 10,
+    price: 40000,
+    shop: "regular"
+  },
+  general_director: {
+    id: "general_director",
+    name: "Генеральный директор",
+    rarity: "legendary",
+    xp: 25,
+    money: 0,
+    price: 65000,
+    shop: "regular"
+  },
+  railway_tycoon: {
+    id: "railway_tycoon",
+    name: "Железнодорожный магнат",
+    rarity: "legendary",
+    xp: 20,
+    money: 20,
+    price: 85000,
+    shop: "regular"
+  },
+
+  // Ежедневный магазин
+  traveler: {
+    id: "traveler",
+    name: "Путник",
+    rarity: "common",
+    xp: 2,
+    money: 0,
+    price: 4000,
+    shop: "daily"
+  },
+  ticket_clerk: {
+    id: "ticket_clerk",
+    name: "Билетёр",
+    rarity: "common",
+    xp: 0,
+    money: 4,
+    price: 8000,
+    shop: "daily"
+  },
+  observer: {
+    id: "observer",
+    name: "Наблюдатель",
+    rarity: "common",
+    xp: 3,
+    money: 3,
+    price: 9000,
+    shop: "daily"
+  },
+  dispatcher: {
+    id: "dispatcher",
+    name: "Диспетчер",
+    rarity: "rare",
+    xp: 10,
+    money: 0,
+    price: 26000,
+    shop: "daily"
+  },
+  conductor: {
+    id: "conductor",
+    name: "Проводник",
+    rarity: "rare",
+    xp: 0,
+    money: 10,
+    price: 30000,
+    shop: "daily"
+  },
+  railway_worker: {
+    id: "railway_worker",
+    name: "Железнодорожник",
+    rarity: "rare",
+    xp: 8,
+    money: 8,
+    price: 34000,
+    shop: "daily"
+  },
+  station_master: {
+    id: "station_master",
+    name: "Начальник вокзала",
+    rarity: "epic",
+    xp: 18,
+    money: 0,
+    price: 50000,
+    shop: "daily"
+  },
+  chief_dispatcher: {
+    id: "chief_dispatcher",
+    name: "Главный диспетчер",
+    rarity: "epic",
+    xp: 0,
+    money: 18,
+    price: 55000,
+    shop: "daily"
+  },
+  track_engineer: {
+    id: "track_engineer",
+    name: "Инженер путей",
+    rarity: "epic",
+    xp: 15,
+    money: 15,
+    price: 60000,
+    shop: "daily"
+  },
+  rail_emperor: {
+    id: "rail_emperor",
+    name: "Император железных дорог",
+    rarity: "legendary",
+    xp: 30,
+    money: 0,
+    price: 110000,
+    shop: "daily"
+  },
+  railway_owner: {
+    id: "railway_owner",
+    name: "Хозяин магистралей",
+    rarity: "legendary",
+    xp: 0,
+    money: 30,
+    price: 130000,
+    shop: "daily"
+  },
+  train_overlord: {
+    id: "train_overlord",
+    name: "Повелитель поездов",
+    rarity: "legendary",
+    xp: 25,
+    money: 25,
+    price: 140000,
+    shop: "daily"
+  },
+
+  // Лимитированные — только администрация
+  first_player: {
+    id: "first_player",
+    name: "Первый игрок",
+    rarity: "legendary",
+    xp: 30,
+    money: 30,
+    price: null,
+    shop: "limited"
+  },
+  tester: {
+    id: "tester",
+    name: "Тестер",
+    rarity: "legendary",
+    xp: 20,
+    money: 30,
+    price: null,
+    shop: "limited"
+  },
+  experienced: {
+    id: "experienced",
+    name: "Опытный",
+    rarity: "legendary",
+    xp: 35,
+    money: 0,
+    price: null,
+    shop: "limited"
+  },
+  millionaire: {
+    id: "millionaire",
+    name: "Миллионер",
+    rarity: "legendary",
+    xp: 0,
+    money: 50,
+    price: null,
+    shop: "limited"
+  },
+  discoverer: {
+    id: "discoverer",
+    name: "Первооткрыватель",
+    rarity: "legendary",
+    xp: 25,
+    money: 25,
+    price: null,
+    shop: "limited"
+  }
+};
+
+const DAILY_PREFIX_POOLS = {
+  common: ["traveler", "ticket_clerk", "observer"],
+  rare: ["dispatcher", "conductor", "railway_worker"],
+  epic: ["station_master", "chief_dispatcher", "track_engineer"],
+  legendary: ["rail_emperor", "railway_owner", "train_overlord"]
+};
+
+function getDailyPrefixIds() {
+  const dayNumber = Math.floor(Date.now() / 86400000);
+
+  return Object.entries(DAILY_PREFIX_POOLS).map(
+    ([rarity, ids], index) => {
+      return ids[(dayNumber + index) % ids.length];
+    }
+  );
+}
+
+function getPrefixBonuses(userData) {
+  const owned = Array.isArray(userData.prefixes)
+    ? userData.prefixes
+    : [];
+
+  let xp = 0;
+  let money = 0;
+
+  for (const id of owned) {
+    const prefix = PREFIXES[id];
+
+    if (!prefix) continue;
+
+    xp += prefix.xp;
+    money += prefix.money;
+  }
+
+  return { xp, money };
+}
+
+
 // --------------------------------------------------
 // HEALTH
 // --------------------------------------------------
